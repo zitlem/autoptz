@@ -153,6 +153,13 @@ _NATIVE_AVF_BROKEN = False
 class SourceAdapter(ABC):
     """Base for all ingest adapters. Subclasses implement _open / _read_frame / _close."""
 
+    # True when ``_read_frame()`` blocks until the source produces a new frame
+    # (live RTSP, USB).  The source then sets the pace: the loop must keep
+    # reading without sleeping and drops surplus frames to honour the target fps.
+    # False for pull-based sources (NDI FrameSync, synthetic), which the loop
+    # paces itself.
+    _source_paced: bool = False
+
     def __init__(
         self,
         camera_id: str,
@@ -305,9 +312,10 @@ class SourceAdapter(ABC):
             last_good_ts = time.monotonic()
             fps_window_start = time.monotonic()
             fps_window_frames = 0
+            # Earliest time the next frame is due (both pacing modes).
+            next_due = time.monotonic()
 
             while not self._stop_event.is_set():
-                t0 = time.monotonic()
                 frame: NDArray[np.uint8] | None = None
 
                 try:
@@ -318,8 +326,18 @@ class SourceAdapter(ABC):
 
                 now = time.monotonic()
 
+                # ``_target_fps`` is re-read every tick so a live
+                # ``set_target_fps()`` change takes effect without a reconnect.
+                frame_interval = 1.0 / max(1.0, self._target_fps)
+
                 if frame is not None:
                     last_good_ts = now
+                    if self._source_paced:
+                        # Drop frames that arrive well ahead of schedule.  The
+                        # slack absorbs network jitter and short bursts.
+                        if now < next_due - 0.25 * frame_interval:
+                            continue
+                        next_due = max(next_due + frame_interval, now - frame_interval)
                     self._deliver(frame)
                     fps_window_frames += 1
 
@@ -340,14 +358,22 @@ class SourceAdapter(ABC):
                         self._set_state(AdapterState.RECONNECTING)
                         break  # trigger outer reconnect loop
 
-                # FPS pacing: sleep the remaining budget for this frame slot.
-                # ``_target_fps`` is re-read here every tick so a live
-                # ``set_target_fps()`` change takes effect without a reconnect.
-                frame_interval = 1.0 / max(1.0, self._target_fps)
-                elapsed_read = time.monotonic() - t0
-                sleep_for = frame_interval - elapsed_read
+                if self._source_paced:
+                    # Never sleep between good frames: falling behind a live
+                    # source loses frames and builds up delay.  Back off only
+                    # when a read returned nothing, to avoid spinning.
+                    if frame is None:
+                        self._stop_event.wait(timeout=frame_interval)
+                    continue
+
+                # Pace against a fixed schedule, so that sleep overshoot (large
+                # with coarse OS timers) is recovered on the following ticks.
+                next_due += frame_interval
+                sleep_for = next_due - time.monotonic()
                 if sleep_for > 1e-3:
                     self._stop_event.wait(timeout=sleep_for)
+                elif sleep_for < -frame_interval:
+                    next_due = time.monotonic()  # far behind: don't burst to catch up
 
             try:
                 self._close()
@@ -488,6 +514,8 @@ class USBAdapter(SourceAdapter):
                    to the correct physical camera; on the OpenCV fallback it is
                    re-resolved to the verified OpenCV capture index.
     """
+
+    _source_paced = True
 
     def __init__(
         self,
@@ -771,6 +799,7 @@ class RTSPAdapter(SourceAdapter):
         hw_decode: bool = True,
     ) -> None:
         super().__init__(camera_id, shm_writer, target_fps, stall_timeout)
+        self._source_paced = url.lower().startswith(("rtsp://", "rtsps://", "rtmp://"))
         self._url = url
         self._transport = transport
         self._hw_decode = hw_decode
