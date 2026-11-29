@@ -2130,9 +2130,9 @@ class EngineClient(QObject):
         ``available`` is False (placeholders) when psutil is not installed.
         """
         try:
-            from autoptz.engine.runtime.diagnostics import system_metrics
+            from autoptz.engine.runtime.live_metrics import live_metrics
 
-            return system_metrics()
+            return live_metrics()
         except Exception:  # noqa: BLE001
             log.debug("systemMetrics failed", exc_info=True)
             return {"available": False}

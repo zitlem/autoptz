@@ -286,6 +286,10 @@ _PRIMED = False
 # process").  Keyed by pid; pruned as children die.
 _CHILD_PROCS: dict[int, Any] = {}
 
+# Descendants that must not count towards the app footprint (the background
+# metrics sampler excludes itself).
+_EXCLUDE_PIDS: set[int] = set()
+
 # A short snapshot cache so multiple callers in the same beat share ONE sample.
 # ``psutil.cpu_percent(interval=None)`` returns the load since the *previous*
 # call, so when the status bar and the Services panel each call this on their own
@@ -353,7 +357,8 @@ def _app_tree_cpu(parent: Any) -> float:
     Dead descendants are pruned.  The parent's own CPU is added by the caller.
     """
     try:
-        live = list(parent.children(recursive=True))  # listed ONCE per call
+        # listed ONCE per call
+        live = [c for c in parent.children(recursive=True) if c.pid not in _EXCLUDE_PIDS]
     except Exception:  # noqa: BLE001 — psutil may briefly fail mid-teardown
         return _sum_primed_cpu(list(_CHILD_PROCS.values()))
     live_pids = {c.pid for c in live}

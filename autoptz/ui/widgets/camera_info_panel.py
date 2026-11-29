@@ -528,10 +528,11 @@ def _ms(tel: Any, attr: str) -> str:
 
 
 def _runtime_load(tel: Any, budget_ms: float) -> tuple[str, str]:
-    latency_ms = float(getattr(tel, "latency_ms", 0.0) or 0.0)
-    if latency_ms <= 0 or budget_ms <= 0:
+    # Processing time only: ``latency_ms`` includes waiting for the next frame.
+    processing_ms = float(getattr(tel, "processing_ms", 0.0) or 0.0)
+    if processing_ms <= 0 or budget_ms <= 0:
         return "—", T.CURRENT.muted
-    ratio = latency_ms / budget_ms
+    ratio = processing_ms / budget_ms
     text = f"{ratio * 100:.0f}% of frame budget"
     if ratio < 0.65:
         return text, T.TRACKING

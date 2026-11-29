@@ -6030,6 +6030,7 @@ class CameraWorker:
             source_fps_cap=self._source_fps_cap(),
             target_fps=self._target_fps(),
             frame_budget_ms=self._frame_budget_ms(),
+            processing_ms=self._amortized_cost_ms(),
             runtime_services=self._runtime_services(),
             stage_timings=self._stage_timings(),
             quality_state=self._quality_state(),

@@ -546,9 +546,9 @@ class Supervisor:
         if now - getattr(self, "_last_cpu_sample_t", 0.0) >= _CPU_SAMPLE_INTERVAL_S:
             self._last_cpu_sample_t = now
             try:
-                from autoptz.engine.runtime.diagnostics import system_metrics
+                from autoptz.engine.runtime.live_metrics import live_metrics
 
-                pct = float(system_metrics().get("cpu_percent", 0.0) or 0.0)
+                pct = float(live_metrics().get("cpu_percent", 0.0) or 0.0)
             except Exception:  # noqa: BLE001
                 pct = 0.0
             for worker in self._workers.values():

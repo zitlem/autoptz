@@ -278,6 +278,9 @@ class TelemetryMsg(BaseModel):
     # vague load labels.
     target_fps: float = 0.0
     frame_budget_ms: float = 0.0
+    # Per-frame processing time (stages scaled by how often they run), excluding
+    # the wait for the camera's next frame.
+    processing_ms: float = 0.0
     # Layered runtime transparency. These are additive: older UI paths keep using
     # the scalar ms/model fields, newer diagnostics read the structured rows.
     runtime_services: list[RuntimeServiceInfo] = Field(default_factory=list)
