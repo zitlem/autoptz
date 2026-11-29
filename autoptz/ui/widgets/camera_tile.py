@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from autoptz.engine.runtime.messages import DETECTION_FAILING
 from autoptz.ui import theme as T
 from autoptz.ui.widgets.common import HelpBadge, animate_widget_visibility, on_theme_changed
 from autoptz.ui.widgets.tile_helpers import (  # re-exported for back-compat
@@ -113,6 +114,15 @@ _PREDICT_PERSIST = 3  # consecutive moving frames required before drawing
 _PREDICT_MIN_PX = 6.0  # and a floor in painted px so it never micro-jitters
 _PREDICT_MAX_BOX_FACTOR = 0.85
 _REORDER_DRAG_PX = 8.0
+
+
+def _health_chip_text(rec: Any, health: str) -> str:
+    """Chip text for an unhealthy camera; names a failing detector explicitly."""
+    info = getattr(getattr(rec, "telemetry", None), "health", None)
+    error = str(getattr(info, "last_error", "") or "")
+    if health == "error" and error.startswith(DETECTION_FAILING):
+        return "NO DETECTION - RESTART APP"
+    return health.upper()
 
 
 class CameraTile(QWidget):
@@ -1159,7 +1169,7 @@ class CameraTile(QWidget):
         fps = float(getattr(rec, "fps", 0.0) or 0.0)
         health = str(getattr(rec, "health", "ok"))
         if health != "ok":
-            text = health.upper()
+            text = _health_chip_text(rec, health)
             color = QColor(T.ERROR) if health == "error" else QColor(T.WARNING)
         else:
             text = f"{fps:.0f} fps"

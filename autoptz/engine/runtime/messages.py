@@ -110,6 +110,10 @@ class HealthState(str, Enum):
     STOPPED = "stopped"
 
 
+# ``HealthInfo.last_error`` prefix for a camera that streams but cannot detect.
+DETECTION_FAILING = "Detection failing"
+
+
 class HealthInfo(BaseModel):
     state: HealthState = HealthState.OK
     last_error: str | None = None

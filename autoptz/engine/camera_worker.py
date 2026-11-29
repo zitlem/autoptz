@@ -42,6 +42,7 @@ from numpy.typing import NDArray
 from autoptz.config.models import AIM_REGION_FRACTION
 from autoptz.engine.framing_target import SUBJECT_HEIGHT_TARGETS
 from autoptz.engine.runtime.messages import (
+    DETECTION_FAILING,
     BBox,
     FaceBox,
     GroundTruthPerson,
@@ -145,6 +146,9 @@ _FACE_INTERVAL_S = 0.25
 _FACE_TTL_S = 0.12
 _STAGE_WINDOW = 60
 _STAGE_FRESH_S = 2.0
+# Detector failures in a row, and how recent, before the camera reports an error.
+_INFER_FAILING_STREAK = 3
+_INFER_FAILING_FRESH_S = 10.0
 # Inference-hang watchdog: if the inference thread hasn't completed a tick in
 # this many seconds, the capture thread halts PTZ motion and surfaces a
 # DEGRADED/stalled status.  Must exceed the worst normal per-frame inference
@@ -867,6 +871,9 @@ class CameraWorker:
         self._last_tick_warn_t = 0.0
         self._last_infer_warn_t = 0.0
         self._infer_last_error: str | None = None
+        # Detector runs that failed in a row, and when the latest one did.
+        self._infer_fail_streak = 0
+        self._infer_fail_t = 0.0
         # Throttle for the shm-push failure WARNING (per-camera, monotonic).
         self._last_shm_push_warn_t = 0.0
 
@@ -4705,7 +4712,10 @@ class CameraWorker:
             # a single transient failure does not pin last_error on every later
             # healthy telemetry (the camera would otherwise look permanently
             # faulted long after it recovered).
-            self._infer_last_error = None
+            # A skipped frame proves nothing about a failing detector.
+            if self._detected_this_tick or not self._infer_fail_streak:
+                self._infer_last_error = None
+                self._infer_fail_streak = 0
         except Exception as exc:  # noqa: BLE001
             # Surface the FIRST detect/track failure at WARNING (then throttle) and
             # stash it as last_error so the Camera Info panel can show *why* the
@@ -4715,6 +4725,8 @@ class CameraWorker:
                 self._last_infer_warn_t = now
                 log.warning("camera_id=%s detect/track failed", self.camera_id, exc_info=True)
             self._infer_last_error = str(exc)
+            self._infer_fail_streak += 1
+            self._infer_fail_t = now
             return []
 
         out: list[TrackInfo] = []
@@ -6002,6 +6014,14 @@ class CameraWorker:
         # a streaming-but-box-blind camera has no tracks.
         if last_error is None and self._infer_last_error is not None:
             last_error = self._infer_last_error
+        # Video can keep streaming while detection is dead: do not call that OK.
+        if (
+            health is HealthState.OK
+            and self._infer_fail_streak >= _INFER_FAILING_STREAK
+            and time.monotonic() - self._infer_fail_t <= _INFER_FAILING_FRESH_S
+        ):
+            health = HealthState.ERROR
+            last_error = f"{DETECTION_FAILING}: {self._infer_last_error}"
         # The model-server client's ``ep`` enriches itself ("model-server (CoreML)")
         # only after the server's BACKGROUND model load reports in — re-read the live
         # detector so the label follows, instead of freezing the build-time snapshot.

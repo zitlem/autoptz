@@ -15,7 +15,7 @@ Thread-safety
 ONNX Runtime's ``InferenceSession.run`` is thread-safe on most providers, so the
 shared :class:`PersonDetector` can be called concurrently from every camera
 thread.  DirectML is the exception; :func:`~autoptz.engine.runtime.inference.make_session`
-serialises ``run`` for its sessions.  The insightface ``FaceAnalysis.get`` wrapper and the pose
+serialises ``run`` for its sessions (and rebuilds them if the GPU is lost).  The insightface ``FaceAnalysis.get`` wrapper and the pose
 ``estimate`` path mutate a little internal scratch state, so the pool wraps those
 two calls behind a :class:`threading.Lock` via thin **proxies** (see
 :class:`_LockedFace` / :class:`_LockedPose`) — the worker calls them with the
