@@ -180,11 +180,8 @@ class QtLogHandler(logging.Handler):
             message = record.getMessage()
             if record.exc_info:
                 # Append a formatted traceback so errors are visible in-app.
-                message = (
-                    f"{message}\n{self.formatter.formatException(record.exc_info)}"
-                    if self.formatter
-                    else message
-                )
+                formatter = self.formatter or logging.Formatter()
+                message = f"{message}\n{formatter.formatException(record.exc_info)}"
             ts = self.formatTime(record)
             if QThread.currentThread() is self._model.thread():
                 self._model.appendRow(record.levelname, record.name, message, ts)

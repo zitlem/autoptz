@@ -274,7 +274,7 @@ class LogsPanel(QWidget):
             "Copy the whole log buffer. To copy just some lines, select rows in "
             "the table and press Ctrl/Cmd+C (or right-click → Copy Selected)."
         )
-        copy_btn.clicked.connect(client.copyLogsToClipboard)
+        copy_btn.clicked.connect(self._copy_all)
         export_btn = QPushButton("Export…")
         export_btn.clicked.connect(self._export)
         clear_btn = QPushButton("Clear")
@@ -425,6 +425,11 @@ class LogsPanel(QWidget):
             lines.append("\t".join(cells))
         return "\n".join(lines)
 
+    def _copy_all(self, *_args: Any) -> None:
+        # Never connect a signal straight to ``copyLogsToClipboard``: it is a
+        # ``Slot(result=str)``, and invoking that from a signal segfaults.
+        self._client.copyLogsToClipboard()
+
     def _copy_selection(self) -> None:
         """Copy the selected rows to the clipboard (falls back to the whole buffer)."""
         text = self._selected_rows_text()
@@ -441,7 +446,7 @@ class LogsPanel(QWidget):
         act_copy.setEnabled(has_sel)
         act_copy.triggered.connect(self._copy_selection)
         act_copy_all = menu.addAction("Copy All")
-        act_copy_all.triggered.connect(self._client.copyLogsToClipboard)
+        act_copy_all.triggered.connect(self._copy_all)
         menu.addSeparator()
         act_select_all = menu.addAction("Select All")
         act_select_all.triggered.connect(self._table.selectAll)
