@@ -5392,14 +5392,18 @@ class CameraWorker:
     def _amortized_cost_ms(self) -> float:
         """Per-displayed-frame work: each stage scaled by how often it runs.
 
-        Detector runs every ``_quality_interval`` frames; face/pose run on a wall
-        clock (``_FACE_INTERVAL_S`` / ``_POSE_INTERVAL_S``) so per-frame they cost
+        Face only counts when it runs inline on the inference thread.  Detector
+        runs every ``_quality_interval`` frames; face/pose run on a wall clock (``_FACE_INTERVAL_S`` / ``_POSE_INTERVAL_S``) so per-frame they cost
         proportionally less the higher the source fps.
         """
         fps = max(1.0, self._target_fps())
         detect = self._running_stage_avg("detect") / max(1, self._quality_interval)
         track = self._running_stage_avg("track")
-        face = self._running_stage_avg("face") * min(1.0, (1.0 / _FACE_INTERVAL_S) / fps)
+        # On its own thread (the default) face work does not delay a frame, so
+        # throttling the detector for it would gain nothing.
+        face = 0.0
+        if not self._async_appearance:
+            face = self._running_stage_avg("face") * min(1.0, (1.0 / _FACE_INTERVAL_S) / fps)
         pose = self._running_stage_avg("pose") * min(1.0, (1.0 / _POSE_INTERVAL_S) / fps)
         return detect + track + face + pose
 

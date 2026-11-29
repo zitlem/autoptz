@@ -11,8 +11,10 @@ from autoptz.engine.camera_worker import CameraWorker
 from autoptz.ui.widgets.camera_info_panel import _setting_cost
 
 
-def _worker() -> CameraWorker:
-    return CameraWorker("stalecost0", CameraConfig(name="c"), lambda msg: None)
+def _worker(*, async_face: bool = False) -> CameraWorker:
+    worker = CameraWorker("stalecost0", CameraConfig(name="c"), lambda msg: None)
+    worker._async_appearance = async_face
+    return worker
 
 
 def _age(worker: CameraWorker, key: str, seconds: float) -> None:
@@ -37,6 +39,14 @@ def test_quality_recovers_after_an_expensive_stage_stops() -> None:
     for _ in range(50):
         interval = w._effective_detect_interval()
     assert interval == 1
+
+
+def test_background_face_work_does_not_throttle_detection() -> None:
+    w = _worker(async_face=True)
+    w._record_stage("detect", 8.0)
+    w._record_stage("face", 800.0)
+    assert w._amortized_cost_ms() == 8.0
+    assert w._effective_detect_interval() == 1
 
 
 def test_setting_cost_ignores_stages_that_are_not_running() -> None:
