@@ -34,6 +34,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import numpy as np
 from numpy.typing import NDArray
@@ -3976,7 +3977,19 @@ class CameraWorker:
             # Only USB/UVC sources auto-probe serial ports for a VISCA control
             # port — so a network camera's "auto" never grabs an unrelated
             # USB-serial device.
-            backend = build_backend(self.config.ptz, ndi_name=ndi_name, is_usb=(src_type == "usb"))
+            source_host: str | None = None
+            if src_type in ("rtsp", "onvif"):
+                try:
+                    source_host = urlsplit(getattr(src, "address", "") or "").hostname
+                except ValueError:
+                    source_host = None
+
+            backend = build_backend(
+                self.config.ptz,
+                ndi_name=ndi_name,
+                is_usb=(src_type == "usb"),
+                source_host=source_host,
+            )
             if backend is None:
                 return
             self._ptz_backend = backend

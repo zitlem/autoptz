@@ -5,9 +5,12 @@ to a backend instance:
 
   ``visca_usb`` → :class:`ViscaUSBBackend` (serial port from ``address``)
   ``visca_ip``  → :class:`ViscaIPBackend`  (``host[:port]`` from ``address``)
+  ``panasonic`` → :class:`PanasonicPTZBackend` (``host[:port]`` from ``address``,
+                  else the video URL's host)
   ``ndi``       → :class:`NDIPTZBackend`   (requires an NDI ``receiver``)
   ``onvif``     → :class:`ONVIFBackend`    (``host[:port]`` + creds)
-  ``auto``      → probe: NDI source → NDI PTZ; else ONVIF / VISCA-IP by address.
+  ``auto``      → probe: NDI source → NDI PTZ; else Panasonic (address or video
+                  URL host); else ONVIF / VISCA-IP by address.
 
 It **never raises**.  A missing optional dependency, an unparseable address, or
 an unreachable device is logged and yields ``None`` (manual PTZ then no-ops and
@@ -30,6 +33,7 @@ log = logging.getLogger(__name__)
 # Default ports per transport.
 _DEFAULT_VISCA_IP_PORT = 52381
 _DEFAULT_ONVIF_PORT = 80
+_DEFAULT_PANASONIC_PORT = 80
 
 
 def build_backend(
@@ -38,6 +42,7 @@ def build_backend(
     ndi_source: Any | None = None,
     ndi_name: str | None = None,
     is_usb: bool = False,
+    source_host: str | None = None,
 ) -> PTZBackend | None:
     """Construct the PTZ backend described by *ptz*, or ``None``.
 
@@ -53,6 +58,8 @@ def build_backend(
                     Only then does ``auto`` probe serial ports for a companion
                     VISCA control port — so a network camera's ``auto`` never
                     grabs an unrelated USB-serial device.
+        source_host: Host name from a network camera's video URL, used to find
+                    Panasonic control when no PTZ address is configured.
 
     Returns:
         A :class:`PTZBackend` instance, or ``None`` when unconfigured / the
@@ -65,7 +72,15 @@ def build_backend(
 
     try:
         if backend in ("", "auto"):
-            return _probe_auto(ptz, ndi_source=ndi_source, ndi_name=ndi_name, is_usb=is_usb)
+            return _probe_auto(
+                ptz,
+                ndi_source=ndi_source,
+                ndi_name=ndi_name,
+                is_usb=is_usb,
+                source_host=source_host,
+            )
+        if backend == "panasonic":
+            return _build_panasonic(ptz.address or source_host)
         if backend == "visca_usb":
             return _build_visca_usb(ptz)
         if backend == "visca_ip":
@@ -196,6 +211,22 @@ def _build_ndi(
     return backend
 
 
+def _build_panasonic(address: str | None) -> PTZBackend | None:
+    from autoptz.engine.ptz.panasonic import PanasonicPTZBackend
+
+    host, port = _split_host_port(address, _DEFAULT_PANASONIC_PORT)
+    if not host:
+        log.warning("panasonic PTZ requested but no camera address; PTZ disabled.")
+        return None
+    try:
+        backend = PanasonicPTZBackend(host, port)
+    except ConnectionError as exc:
+        log.info("Panasonic PTZ unavailable: %s", exc)
+        return None
+    log.info("PTZ backend: Panasonic %s on %s:%d", backend.model, host, port)
+    return backend
+
+
 def _build_onvif(ptz: PTZConfig) -> PTZBackend | None:
     from autoptz.engine.ptz.onvif_ptz import ONVIFPTZBackend
 
@@ -229,14 +260,16 @@ def _probe_auto(
     ndi_source: Any | None,
     ndi_name: str | None = None,
     is_usb: bool = False,
+    source_host: str | None = None,
 ) -> PTZBackend | None:
     """Best-effort backend discovery for ``backend="auto"``.
 
     Order:
       1. An NDI source/name → NDI PTZ (own or shared receiver).
       2. A USB camera with no address → scan serial ports for VISCA-USB.
-      3. An address present → try ONVIF, then VISCA-IP.
-      4. Nothing probable → ``None`` (manual PTZ no-ops; auto control disabled).
+      3. An address, or a network video URL's host → try Panasonic.
+      4. An address present → try ONVIF, then VISCA-IP.
+      5. Nothing probable → ``None`` (manual PTZ no-ops; auto control disabled).
     """
     if ndi_source is not None or (ndi_name or "").strip():
         ndi = _build_ndi(ptz, ndi_source=ndi_source, ndi_name=ndi_name)
@@ -244,6 +277,12 @@ def _probe_auto(
             return ndi
 
     addr = (ptz.address or "").strip()
+    if addr or source_host:
+        # Positive identification (model query), so safe to try first.
+        panasonic = _build_panasonic(addr or source_host)
+        if panasonic is not None:
+            return panasonic
+
     if not addr:
         # A USB/UVC camera may carry a companion VISCA serial control port.
         if is_usb:

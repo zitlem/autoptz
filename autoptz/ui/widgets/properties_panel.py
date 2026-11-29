@@ -759,10 +759,10 @@ class PropertiesPanel(QWidget):
         adv_ptz = CollapsibleGroup("Advanced", expanded=False)
         apf = _form()
         self._backend = QComboBox()
-        self._backend.addItems(["auto", "ndi", "visca_ip", "visca_usb", "onvif"])
+        self._backend.addItems(["auto", "ndi", "panasonic", "visca_ip", "visca_usb", "onvif"])
         self._backend.setToolTip(
             "How PTZ move commands reach a motorised camera. “auto” probes "
-            "NDI → ONVIF → VISCA-IP; pick a specific protocol if you know your camera. "
+            "NDI → Panasonic → ONVIF → VISCA-IP; pick a specific protocol if you know your camera. "
             "Overridden while Center Stage is on."
         )
         self._backend.currentTextChanged.connect(self._schedule)
@@ -772,7 +772,7 @@ class PropertiesPanel(QWidget):
                 self._backend,
                 HelpBadge(
                     "How PTZ move commands reach a motorised camera. “auto” probes "
-                    "NDI → ONVIF → VISCA-IP; pick a specific protocol if you already know "
+                    "NDI → Panasonic → ONVIF → VISCA-IP; pick a specific protocol if you already know "
                     "what your camera speaks. Ignored while Center Stage is enabled."
                 ),
             ),
