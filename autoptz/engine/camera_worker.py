@@ -5311,6 +5311,18 @@ class CameraWorker:
             snapshot = list(samples)
         return float(sum(snapshot) / len(snapshot))
 
+    def _running_stage_avg(self, key: str) -> float:
+        """:meth:`_stage_avg`, or 0 once the stage has stopped running.
+
+        Samples outlive a stage that gets switched off; counting them would keep
+        the load high, and the detector throttled, indefinitely.
+        """
+        with self._stage_lock:
+            last = self._stage_last_t.get(key)
+        if last is not None and time.monotonic() - last > _STAGE_FRESH_S:
+            return 0.0
+        return self._stage_avg(key)
+
     # ── adaptive subservice cadence (CPU governor) ──────────────────────────────
 
     def _quality_scale(self) -> float:
@@ -5373,10 +5385,10 @@ class CameraWorker:
         proportionally less the higher the source fps.
         """
         fps = max(1.0, self._target_fps())
-        detect = self._stage_avg("detect") / max(1, self._quality_interval)
-        track = self._stage_avg("track")
-        face = self._stage_avg("face") * min(1.0, (1.0 / _FACE_INTERVAL_S) / fps)
-        pose = self._stage_avg("pose") * min(1.0, (1.0 / _POSE_INTERVAL_S) / fps)
+        detect = self._running_stage_avg("detect") / max(1, self._quality_interval)
+        track = self._running_stage_avg("track")
+        face = self._running_stage_avg("face") * min(1.0, (1.0 / _FACE_INTERVAL_S) / fps)
+        pose = self._running_stage_avg("pose") * min(1.0, (1.0 / _POSE_INTERVAL_S) / fps)
         return detect + track + face + pose
 
     def _effective_detect_interval(self) -> int:

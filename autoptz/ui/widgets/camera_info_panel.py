@@ -545,6 +545,8 @@ def _setting_cost(tel: Any) -> str:
     rows = list(getattr(tel, "stage_timings", []) or [])
     total = 0.0
     for row in rows:
+        if _field(row, "status", "") in {"disabled", "idle", "stale"}:
+            continue
         if _field(row, "key", "") in {"detect", "track", "face", "pose"}:
             total += float(_field(row, "avg_ms", 0.0) or 0.0)
     return f"{total:.1f} ms avg ML/tracking" if total > 0 else "—"
