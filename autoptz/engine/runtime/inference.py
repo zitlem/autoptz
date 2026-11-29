@@ -19,10 +19,11 @@ import logging
 import os
 import platform
 import sys
+import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import onnxruntime as ort
 
@@ -356,6 +357,24 @@ def _provider_list(
     return providers
 
 
+def _serialise_run(session: ort.InferenceSession) -> None:
+    """Make concurrent ``session.run`` calls take turns.
+
+    DirectML does not support concurrent ``Run`` calls on one session: doing so
+    crashes the process with an access violation.  Cameras share detector
+    sessions, so each session carries its own lock.  Only ``run`` is serialised;
+    callers' pre- and post-processing still happen in parallel.
+    """
+    run = session.run
+    lock = threading.Lock()
+
+    def locked_run(*args: Any, **kwargs: Any) -> Any:
+        with lock:
+            return run(*args, **kwargs)
+
+    session.run = locked_run
+
+
 def make_session(
     model_path: str | Path,
     prefs: HardwarePrefs | None = None,
@@ -393,6 +412,8 @@ def make_session(
             logger.warning("ORT session attempt '%s' failed (%s); trying fallback", label, exc)
             continue
         actual_ep = session.get_providers()[0]
+        if actual_ep == EP.DIRECTML.value:
+            _serialise_run(session)
         if actual_ep != chosen.value:
             logger.warning(
                 "ORT EP downgraded: requested=%s actual=%s (model=%s)",

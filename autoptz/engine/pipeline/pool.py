@@ -12,9 +12,10 @@ are all *stateless* across cameras (the only per-camera state is the boxmot
 
 Thread-safety
 -------------
-ONNX Runtime's ``InferenceSession.run`` is thread-safe, so the shared
-:class:`PersonDetector` can be called concurrently from every camera thread
-without a lock.  The insightface ``FaceAnalysis.get`` wrapper and the pose
+ONNX Runtime's ``InferenceSession.run`` is thread-safe on most providers, so the
+shared :class:`PersonDetector` can be called concurrently from every camera
+thread.  DirectML is the exception; :func:`~autoptz.engine.runtime.inference.make_session`
+serialises ``run`` for its sessions.  The insightface ``FaceAnalysis.get`` wrapper and the pose
 ``estimate`` path mutate a little internal scratch state, so the pool wraps those
 two calls behind a :class:`threading.Lock` via thin **proxies** (see
 :class:`_LockedFace` / :class:`_LockedPose`) — the worker calls them with the
@@ -190,8 +191,8 @@ class InferencePool:
     def detector(self) -> Any | None:
         """Return the shared :class:`PersonDetector`, or ``None`` if unavailable.
 
-        ORT ``run`` is thread-safe, so the returned detector is shared directly
-        (no proxy/lock) across every camera thread.
+        The returned detector is shared directly across every camera thread;
+        ``make_session`` handles providers whose ``run`` needs serialising.
         """
         if self._detector_built:
             return self._detector
