@@ -79,6 +79,7 @@ class PanasonicPTZBackend(PTZBackend):
         self._wanted: dict[str, str] = {}  # "pt" / "zoom" -> newest command
         self._sent: dict[str, str] = {}  # what the camera last acknowledged
         self._queue: deque[str] = deque()  # one-off commands, in order
+        self._last_key: str | None = None  # speed axis sent most recently
         self._closed = False
         self._failing = False
         self._last_request_t = 0.0
@@ -157,7 +158,9 @@ class PanasonicPTZBackend(PTZBackend):
         if self._queue:
             return None, self._queue[0]
         if pending:
-            return pending[0], self._wanted[pending[0]]
+            # Take turns: a pan/tilt value that keeps changing must not starve zoom.
+            key = next((k for k in pending if k != self._last_key), pending[0])
+            return key, self._wanted[key]
         return None
 
     def _send_loop(self) -> None:
@@ -176,6 +179,7 @@ class PanasonicPTZBackend(PTZBackend):
             key, command = item
             ok = self._request(command)
             with self._cond:
+                self._last_key = key
                 if key is None:
                     if self._queue:
                         self._queue.popleft()  # one-offs are not retried

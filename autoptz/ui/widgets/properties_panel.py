@@ -715,7 +715,17 @@ class PropertiesPanel(QWidget):
             "(set in the Tracking section)."
         )
         self._auto_zoom.toggled.connect(self._schedule)
-        self._auto_zoom.setVisible(False)
+        pf.addRow(
+            "",
+            _with_chip(
+                self._auto_zoom,
+                HelpBadge(
+                    "While following a person, zoom in when they get small and out when "
+                    "they fill the frame, using the size chosen in Tracking → Frame on. "
+                    "It reacts slowly on purpose, so small movements do not change zoom."
+                ),
+            ),
+        )
         self._ndi_out = QCheckBox("NDI output (other computers)")
         self._ndi_out.setToolTip(
             "Publish the framed feed as an NDI source on your network, so any "

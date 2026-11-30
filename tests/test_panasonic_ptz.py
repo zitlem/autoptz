@@ -97,6 +97,16 @@ def test_latest_value_wins_and_requests_are_spaced(backend, camera) -> None:
     )
 
 
+def test_changing_pan_does_not_starve_zoom(backend, camera) -> None:
+    for i in range(160):
+        backend.move_velocity(0.2 + (i % 50) / 100, 0, 0.2 + (i % 40) / 100)
+        time.sleep(0.01)
+    zoom = [c for c in camera.sent if c.startswith("Z")]
+    pan = [c for c in camera.sent if c.startswith("PTS")]
+    assert len(zoom) >= 3
+    assert abs(len(zoom) - len(pan)) <= 2
+
+
 def test_move_velocity_never_blocks(backend, camera) -> None:
     camera.delay = 0.5
     started = time.perf_counter()
