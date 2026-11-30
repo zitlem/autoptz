@@ -28,8 +28,8 @@ import contextlib
 import logging
 import os
 import threading
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -143,7 +143,7 @@ class FaceObservation:
     """
 
     bbox: tuple[float, float, float, float]
-    embedding: NDArray[np.float32]
+    embedding: NDArray[np.float32] | None  # None: detected but not recognised
     det_score: float = 0.0
     kps: tuple[tuple[float, float], ...] | None = None
 
@@ -389,14 +389,28 @@ class FaceRecognizer:
 
     # ── detection + embedding ────────────────────────────────────────────────────
 
-    def detect(self, frame: NDArray[np.uint8]) -> list[FaceObservation]:
+    # ``detect`` accepts ``select`` to embed only some of the faces it finds.
+    supports_selection = True
+
+    def detect(
+        self,
+        frame: NDArray[np.uint8],
+        select: Callable[[list[FaceObservation]], Collection[int]] | None = None,
+    ) -> list[FaceObservation]:
         """Detect faces in *frame* (BGR) and return their ArcFace embeddings.
+
+        Embedding costs far more than detection and is paid per face.  With
+        *select*, it is called with every detected face (``embedding`` is
+        ``None``) and only the returned indices are embedded; the rest come back
+        with ``embedding=None``.
 
         Returns ``[]`` when disabled or on any inference error (never raises).
         """
         if not self._available or self._app is None or frame is None:
             return []
         try:
+            if select is not None and hasattr(self._app, "det_model"):
+                return self._detect_selected(frame, select)
             faces = self._app.get(frame)
         except Exception:  # noqa: BLE001
             log.debug("FaceRecognizer.detect failed", exc_info=True)
@@ -422,6 +436,33 @@ class FaceRecognizer:
                 )
             )
         return out
+
+    def _detect_selected(
+        self,
+        frame: NDArray[np.uint8],
+        select: Callable[[list[FaceObservation]], Collection[int]],
+    ) -> list[FaceObservation]:
+        from insightface.app.common import Face  # noqa: PLC0415
+
+        boxes, keypoints = self._app.det_model.detect(frame, max_num=0, metric="default")
+        faces = []
+        for i in range(boxes.shape[0]):
+            kps = None if keypoints is None else keypoints[i]
+            faces.append(Face(bbox=boxes[i, 0:4], kps=kps, det_score=boxes[i, 4]))
+        found = [
+            FaceObservation(
+                bbox=tuple(float(v) for v in f.bbox),
+                embedding=None,
+                det_score=float(f.det_score),
+                kps=self._extract_kps(f),
+            )
+            for f in faces
+        ]
+        embedder = self._app.models["recognition"]
+        for i in select(found):
+            embedder.get(frame, faces[i])
+            found[i] = replace(found[i], embedding=normalize(faces[i].normed_embedding))
+        return found
 
     @staticmethod
     def _extract_kps(face: Any) -> tuple[tuple[float, float], ...] | None:

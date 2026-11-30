@@ -146,6 +146,11 @@ _FACE_INTERVAL_S = 0.25
 _FACE_TTL_S = 0.12
 _STAGE_WINDOW = 60
 _STAGE_FRESH_S = 2.0
+# Faces recognised per pass while searching (identification is paid per face).
+_FACE_MAX_PER_PASS = 3
+# While locked on a wanted identity, how often to look at other faces anyway so a
+# swapped track is noticed.
+_FACE_RESCAN_S = 3.0
 # Detector failures in a row, and how recent, before the camera reports an error.
 _INFER_FAILING_STREAK = 3
 _INFER_FAILING_FRESH_S = 10.0
@@ -505,6 +510,9 @@ class CameraWorker:
         self._injected_face_stack = face_stack
         self._face: Any | None = None
         self._last_face_t = 0.0
+        # When each track's face was last recognised, and the last search pass.
+        self._face_checked: dict[int, float] = {}
+        self._face_search_t = 0.0
         self._last_preview_push_t = 0.0
         self._last_vcam_push_t = 0.0
         self._last_ndi_push_t = 0.0
@@ -4869,7 +4877,12 @@ class CameraWorker:
         self._last_face_t = now
 
         try:
-            observations = face.recognizer.detect(frame)
+            if getattr(face.recognizer, "supports_selection", False) is True:
+                observations = face.recognizer.detect(
+                    frame, select=lambda found: self._select_faces(found, tracks, now)
+                )
+            else:
+                observations = face.recognizer.detect(frame)
         except Exception:  # noqa: BLE001
             log.debug("camera_id=%s face detect failed", self.camera_id, exc_info=True)
             self._clear_face_overlay()
@@ -4879,11 +4892,12 @@ class CameraWorker:
             return
 
         matched_identity_track: dict[str, int] = {}
+        recognised = [o for o in observations if o.embedding is not None]
         pending_faces = {
-            tid: self._face_for_pending_enroll(frame, observations, tracks, tid, click)
+            tid: self._face_for_pending_enroll(frame, recognised, tracks, tid, click)
             for tid, (_iid, _name, click) in self._pending_enroll.items()
         }
-        for obs in observations:
+        for obs in recognised:
             track = self._track_for_face(obs, tracks)
             # Click-to-assign: if this face sits on a track the operator named,
             # bind its embedding (+ a fresh crop) to that identity so the person
@@ -5048,6 +5062,57 @@ class CameraWorker:
         count = count + 1 if prev_iid == identity_id and prev_tid == track_id else 1
         self._identity_recover_candidate = (identity_id, track_id, count)
         return count >= _IDENTITY_TARGET_CONFIRM
+
+    def _select_faces(self, found: list[Any], tracks: list[TrackInfo], now: float) -> list[int]:
+        """Choose which detected faces are worth identifying on this pass.
+
+        * Faces on tracks awaiting click-to-assign are always included.
+        * While the followed person's face is visible, only that face is checked.
+          If a particular identity is wanted, it must also be the identity bound
+          to that track, and a search still runs every ``_FACE_RESCAN_S``.
+        * Otherwise search: at most ``_FACE_MAX_PER_PASS`` faces, preferring the
+          track being confirmed, then tracks bound to the wanted identity, then
+          those checked longest ago (largest face first).
+
+        Faces outside every track are skipped: they cannot be bound or followed.
+        """
+        on_track: list[tuple[int, int, float]] = []  # index, track id, face area
+        for i, obs in enumerate(found):
+            track = self._track_for_face(obs, tracks)
+            if track is not None:
+                x1, y1, x2, y2 = obs.bbox
+                on_track.append((i, track.track_id, (x2 - x1) * (y2 - y1)))
+        live = {t.track_id for t in tracks}
+        self._face_checked = {k: v for k, v in self._face_checked.items() if k in live}
+
+        pending = [f for f in on_track if f[1] in self._pending_enroll]
+        followed = [f for f in on_track if f[1] == self._target_track_id]
+        wanted = self._target_identity_id
+        bound = self._track_identity.get(self._target_track_id or -1)
+        verified = wanted is None or (bound is not None and bound[0] == wanted)
+        rescan = wanted is not None and now - self._face_search_t >= _FACE_RESCAN_S
+        if followed and verified and not rescan:
+            chosen = pending + [f for f in followed if f not in pending]
+        else:
+            self._face_search_t = now
+            candidate = self._identity_recover_candidate
+
+            def priority(face: tuple[int, int, float]) -> tuple[bool, bool, bool, float, float]:
+                _, tid, area = face
+                identity = self._track_identity.get(tid)
+                return (
+                    tid != self._target_track_id,
+                    candidate is None or candidate[1] != tid,
+                    wanted is None or identity is None or identity[0] != wanted,
+                    self._face_checked.get(tid, float("-inf")),
+                    -area,
+                )
+
+            others = sorted((f for f in on_track if f not in pending), key=priority)
+            chosen = pending + others[: max(0, _FACE_MAX_PER_PASS - len(pending))]
+        for _, tid, _area in chosen:
+            self._face_checked[tid] = now
+        return [i for i, _, _ in chosen]
 
     @staticmethod
     def _track_for_face(

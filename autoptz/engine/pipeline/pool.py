@@ -84,9 +84,13 @@ class _LockedFace:
     def last_error(self) -> str | None:
         return getattr(self._recognizer, "last_error", None)
 
-    def detect(self, frame: NDArray[np.uint8]) -> list[Any]:
+    @property
+    def supports_selection(self) -> bool:
+        return getattr(self._recognizer, "supports_selection", False) is True
+
+    def detect(self, frame: NDArray[np.uint8], **kwargs: Any) -> list[Any]:
         with self._lock:
-            return self._recognizer.detect(frame)
+            return self._recognizer.detect(frame, **kwargs)
 
     def match(self, *args: Any, **kwargs: Any) -> Any:
         # Gallery match reads the IdentityService (its own RLock); no extra
